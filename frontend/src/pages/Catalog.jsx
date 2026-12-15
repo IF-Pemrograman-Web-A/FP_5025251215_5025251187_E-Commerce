@@ -1,0 +1,191 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { addToCart, fetchCategories, fetchProducts } from '../api';
+import ProductCard from '../components/ProductCard';
+
+export default function Catalog({
+  user,
+  cartProductIds,
+  onCartUpdated,
+  onRequireLogin,
+  onNotify,
+}) {
+  const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [addingId, setAddingId] = useState(null);
+
+  const [search, setSearch] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
+
+  const loadCatalog = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const filters = {};
+      if (search.trim()) filters.search = search.trim();
+      if (categoryId) filters.category_id = categoryId;
+      if (minPrice) filters.min_price = minPrice;
+      if (maxPrice) filters.max_price = maxPrice;
+
+      const [prodRes, catRes] = await Promise.all([
+        fetchProducts(filters),
+        fetchCategories(),
+      ]);
+
+      setProducts(prodRes.products || []);
+      setCategories(catRes.categories || []);
+    } catch (err) {
+      setError(err.message || 'Gagal memuat katalog produk.');
+    } finally {
+      setLoading(false);
+    }
+  }, [search, categoryId, minPrice, maxPrice]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadCatalog();
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [loadCatalog]);
+
+  const handleResetFilters = () => {
+    setSearch('');
+    setCategoryId('');
+    setMinPrice('');
+    setMaxPrice('');
+  };
+
+  const handleAddToCart = async (product) => {
+    if (!user) {
+      onRequireLogin('Silakan login sebagai Buyer untuk menambahkan produk ke keranjang.');
+      return;
+    }
+    if (user.role !== 'buyer') {
+      onNotify('error', 'Hanya akun Buyer yang dapat menambahkan barang ke keranjang.');
+      return;
+    }
+
+    setAddingId(product.id);
+    try {
+      const cartData = await addToCart(product.id);
+      onCartUpdated(cartData);
+      onNotify('success', `"${product.name}" berhasil ditambahkan ke keranjang.`);
+    } catch (err) {
+      onNotify('error', err.message || 'Gagal menambahkan ke keranjang.');
+      loadCatalog();
+    } finally {
+      setAddingId(null);
+    }
+  };
+
+  const hasActiveFilter = Boolean(search || categoryId || minPrice || maxPrice);
+
+  return (
+    <div className="catalog-page">
+      <section className="catalog-hero">
+        <div className="container">
+          <h1>Katalog Thrift - One of One</h1>
+          <p>Pakaian vintage unik, stok selalu 1, grade terjamin</p>
+        </div>
+      </section>
+
+      <div className="container catalog-content">
+        <section className="filter-panel">
+          <div className="search-input-wrap">
+            <svg className="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" />
+            </svg>
+            <input
+              type="text"
+              className="search-input"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari nama pakaian..."
+              aria-label="Cari nama pakaian"
+            />
+          </div>
+
+          <div className="row g-2 mb-3">
+            {[['Harga minimum', minPrice, setMinPrice], ['Harga maksimum', maxPrice, setMaxPrice]].map(([label, value, set]) => (
+              <div className="col-6 col-md-3" key={label}>
+                <input type="number" min="0" className="form-control" placeholder={label} aria-label={label}
+                  value={value} onChange={(e) => set(e.target.value)} />
+              </div>
+            ))}
+          </div>
+
+          <div className="filter-row">
+            <div className="filter-group">
+              <span className="filter-label">Kategori:</span>
+              <button
+                type="button"
+                className={`filter-pill ${categoryId === '' ? 'active' : ''}`}
+                onClick={() => setCategoryId('')}
+              >
+                Semua
+              </button>
+              {categories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  className={`filter-pill ${String(categoryId) === String(cat.id) ? 'active' : ''}`}
+                  onClick={() =>
+                    setCategoryId((prev) => (String(prev) === String(cat.id) ? '' : String(cat.id)))
+                  }
+                >
+                  {cat.name}
+                </button>
+              ))}
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  className="filter-reset-btn"
+                  onClick={handleResetFilters}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {error && (
+          <div className="alert alert-danger" role="alert">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="empty-state">Memuat katalog thrift...</div>
+        ) : products.length === 0 ? (
+          <div className="empty-state">
+            <p>Tidak ada produk yang sesuai dengan filter saat ini.</p>
+            {hasActiveFilter && (
+              <button type="button" className="btn btn-outline-secondary" onClick={handleResetFilters}>
+                Tampilkan Semua Produk
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="row row-cols-1 row-cols-lg-2 g-3">
+            {products.map((product) => (
+              <div className="col" key={product.id}>
+              <ProductCard
+                product={product}
+                user={user}
+                inCart={cartProductIds.has(product.id)}
+                adding={addingId === product.id}
+                onAddToCart={handleAddToCart}
+              />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
